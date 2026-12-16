@@ -1,0 +1,1467 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StockPulse — Intelligent Retail Inventory & Shortage Prevention</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', sans-serif; }
+    .badge-OUT_OF_STOCK { background: #7F1D1D; color: #FFFFFF; border: 1px solid #991B1B; }
+    .badge-LOW_STOCK { background: #FEE2E2; color: #B91C1C; border: 1px solid #FCA5A5; }
+    .badge-HEALTHY { background: #DCFCE7; color: #15803D; border: 1px solid #86EFAC; }
+    .badge-OVERSTOCK { background: #FEF3C7; color: #B45309; border: 1px solid #FCD34D; }
+    @media print {
+      body * { visibility: hidden; }
+      #reportPrintableArea, #reportPrintableArea * { visibility: visible; }
+      #reportPrintableArea { position: absolute; left: 0; top: 0; width: 100%; }
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen flex flex-col">
+
+  <!-- ROLE LOGIN OVERLAY (Owner vs Worker) -->
+  <div id="loginScreen" class="fixed inset-0 bg-slate-950/90 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
+    <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-5">
+      <div class="flex items-center gap-3">
+        <div class="bg-emerald-500 text-slate-950 font-bold px-3 py-1.5 rounded-xl text-xl">SP</div>
+        <div>
+          <h2 class="font-bold text-xl text-slate-900">StockPulse Login</h2>
+          <p class="text-xs text-slate-500">Select your shop role to continue</p>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-3">
+        <button onclick="selectLoginRole('OWNER')" id="roleCardOwner"
+          class="p-4 rounded-xl border-2 border-indigo-600 bg-indigo-50/60 text-left transition">
+          <div class="text-2xl mb-1">👑</div>
+          <div class="font-bold text-sm text-slate-900">Retail Owner</div>
+          <div class="text-[11px] text-slate-500 mt-0.5">Full access: Reports, Dealers, Cash & AI Insights</div>
+        </button>
+
+        <button onclick="selectLoginRole('WORKER')" id="roleCardWorker"
+          class="p-4 rounded-xl border-2 border-slate-200 hover:border-emerald-500 text-left transition">
+          <div class="text-2xl mb-1">🧑‍💼</div>
+          <div class="font-bold text-sm text-slate-900">Counter Worker</div>
+          <div class="text-[11px] text-slate-500 mt-0.5">Simple counter mode: Sales, Tally, Voice & Missing Items</div>
+        </button>
+      </div>
+
+      <div id="ownerPinBox" class="space-y-1.5">
+        <label class="block text-xs font-semibold text-slate-700">Owner PIN <span class="text-slate-400 font-normal">(Default demo PIN: 1234)</span></label>
+        <input id="ownerPinInput" type="password" maxlength="6" value="1234"
+          placeholder="Enter 4-digit PIN"
+          onkeydown="if(event.key==='Enter') completeLogin()"
+          class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none" />
+        <p id="loginErrorMsg" class="hidden text-xs text-red-600 font-medium">Incorrect PIN. Default demo PIN is 1234.</p>
+      </div>
+
+      <div id="workerNameBox" class="hidden space-y-1.5">
+        <label class="block text-xs font-semibold text-slate-700">Worker Name</label>
+        <input id="workerNameInput" type="text" placeholder="e.g., Raju (Counter 1)" value="Counter Staff"
+          onkeydown="if(event.key==='Enter') completeLogin()"
+          class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:outline-none" />
+      </div>
+
+      <button onclick="completeLogin()"
+        class="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm transition">
+        Enter Shop Dashboard →
+      </button>
+    </div>
+  </div>
+
+  <!-- Top Navigation Bar -->
+  <header class="bg-slate-900 text-white shadow-md sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="bg-emerald-500 text-slate-950 font-bold px-2.5 py-1 rounded-lg text-lg">SP</div>
+        <div>
+          <h1 class="font-bold text-lg leading-tight">StockPulse</h1>
+          <p class="text-xs text-slate-400">Intelligent Retail Inventory & Shortage Prevention</p>
+        </div>
+        <span id="dbStatusBadge" class="ml-1 text-xs px-2.5 py-0.5 rounded-full bg-slate-800 text-amber-300 border border-slate-700">
+          Connecting...
+        </span>
+        <span id="activeRoleBadge" class="text-xs px-2.5 py-0.5 rounded-full bg-indigo-900/80 text-indigo-200 border border-indigo-700">
+          👑 Owner
+        </span>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <button onclick="undoLastAction()" id="undoBtn" disabled
+          class="px-3 py-1.5 text-xs font-medium rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 transition">
+          ↩ Undo
+        </button>
+        <button onclick="openMissingModal()"
+          class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-rose-600 hover:bg-rose-500 transition">
+          ⚠️ Missing Items (<span id="navMissingCount">0</span>)
+        </button>
+        <button onclick="openTallyModal()"
+          class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-500 transition">
+          📋 Daily Tally
+        </button>
+        <button onclick="openReportsModal('DAILY')"
+          class="owner-only px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-600 hover:bg-amber-500 transition">
+          📊 Sales Reports
+        </button>
+        <button onclick="openDealerModal()"
+          class="owner-only px-3 py-1.5 text-xs font-semibold rounded-lg bg-sky-600 hover:bg-sky-500 transition">
+          🚚 Dealers
+        </button>
+        <button onclick="seedSampleData()"
+          class="owner-only px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 transition">
+          ⚡ Sample Data
+        </button>
+        <button onclick="openConfigModal()"
+          class="owner-only px-3 py-1.5 text-xs font-medium rounded-lg bg-slate-700 hover:bg-slate-600 transition">
+          ⚙️ Keys
+        </button>
+        <button onclick="switchUserLogout()"
+          class="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-600 hover:bg-slate-800 transition">
+          🔄 Switch Role
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl w-full mx-auto px-4 py-6 space-y-6 flex-1">
+
+    <!-- Morning Briefing KPI Cards -->
+    <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+        <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Total SKUs</p>
+        <p id="kpiTotal" class="text-2xl font-bold mt-1 text-slate-900">0</p>
+        <p id="kpiDealerCount" class="text-xs text-slate-400 mt-1">0 dealers linked</p>
+      </div>
+      <div class="bg-white p-4 rounded-xl border-l-4 border-l-indigo-500 border border-slate-200 shadow-sm">
+        <p class="text-xs font-semibold uppercase tracking-wider text-indigo-600">Sold Today</p>
+        <p id="kpiSoldToday" class="text-2xl font-bold mt-1 text-indigo-600">0</p>
+        <p id="kpiSoldValueToday" class="text-xs text-slate-500 mt-1">₹0 value today</p>
+      </div>
+      <div class="bg-white p-4 rounded-xl border-l-4 border-l-rose-700 border border-slate-200 shadow-sm cursor-pointer hover:bg-rose-50/40" onclick="openMissingModal()">
+        <p class="text-xs font-semibold uppercase tracking-wider text-rose-700">Missing / Zero</p>
+        <p id="kpiMissing" class="text-2xl font-bold mt-1 text-rose-700">0</p>
+        <p class="text-xs text-slate-500 mt-1">Empty shelf or flagged</p>
+      </div>
+      <div class="bg-white p-4 rounded-xl border-l-4 border-l-red-500 border border-slate-200 shadow-sm">
+        <p class="text-xs font-semibold uppercase tracking-wider text-red-600">Low Stock</p>
+        <p id="kpiLow" class="text-2xl font-bold mt-1 text-red-600">0</p>
+        <p class="text-xs text-slate-500 mt-1">Below safety threshold</p>
+      </div>
+      <div class="owner-only bg-white p-4 rounded-xl border-l-4 border-l-amber-500 border border-slate-200 shadow-sm">
+        <p class="text-xs font-semibold uppercase tracking-wider text-amber-600">Overstocked</p>
+        <p id="kpiOver" class="text-2xl font-bold mt-1 text-amber-600">0</p>
+        <p class="text-xs text-slate-500 mt-1">&gt;45 days cover</p>
+      </div>
+      <div class="owner-only bg-white p-4 rounded-xl border-l-4 border-l-emerald-500 border border-slate-200 shadow-sm">
+        <p class="text-xs font-semibold uppercase tracking-wider text-emerald-700">Excess Cash</p>
+        <p id="kpiDeadCash" class="text-2xl font-bold mt-1 text-emerald-700">₹0</p>
+        <p class="text-xs text-slate-500 mt-1">Tied in slow stock</p>
+      </div>
+    </section>
+
+    <!-- Gemini AI Quick-Update Bar (With Voice Mic + Bill Confirmation Preview) -->
+    <section class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div>
+          <h2 class="font-bold text-base text-slate-900 flex items-center gap-2">
+            ✨ Gemini Smart Stock Assistant
+            <span class="text-xs font-normal px-2 py-0.5 bg-blue-50 text-blue-700 rounded-full border border-blue-200">Voice • Text • Bill Photo</span>
+          </h2>
+          <p class="text-xs text-slate-500">Speak or type sales/deliveries (English/Hinglish/Telugu-English) OR snap a supplier bill photo.</p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button onclick="openReportsModal('DAILY')" class="owner-only px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 hover:bg-slate-100">
+            📅 Daily / Weekly / Custom Reports
+          </button>
+          <button onclick="generateAiInsights()"
+            class="owner-only px-3.5 py-2 text-xs font-semibold rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition">
+            🧠 AI Restock & Demand Plan
+          </button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
+        <div class="lg:col-span-2 flex gap-2">
+          <button onclick="startVoiceInput()" id="micBtn" title="Speak your stock update"
+            class="px-3.5 py-2.5 text-base rounded-lg border border-slate-300 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-400 transition">
+            🎤
+          </button>
+          <input id="nlInput" type="text"
+            placeholder='Speak or type: "Sold 4 LED bulbs, 2 PVC pipes, received 20 door locks"'
+            class="flex-1 px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            onkeydown="if(event.key==='Enter') processNaturalLanguage()" />
+          <button onclick="processNaturalLanguage()" id="nlBtn"
+            class="px-4 py-2.5 text-sm font-semibold rounded-lg bg-indigo-600 text-white hover:bg-indigo-500 transition whitespace-nowrap">
+            Update via AI
+          </button>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <label class="flex-1 cursor-pointer flex items-center justify-center gap-2 px-3.5 py-2.5 text-sm font-medium rounded-lg border-2 border-dashed border-slate-300 hover:border-indigo-500 hover:bg-indigo-50/40 transition text-slate-700">
+            <span>📸 Scan Delivery Bill Photo</span>
+            <input type="file" id="billImageInput" accept="image/*" class="hidden" onchange="processBillPhoto(event)" />
+          </label>
+        </div>
+      </div>
+
+      <!-- AI Response / Bill Confirmation Preview Box -->
+      <div id="aiFeedbackBox" class="hidden mt-4 p-4 rounded-lg bg-slate-50 border border-slate-200 text-sm"></div>
+    </section>
+
+    <!-- Main Content Grid: Inventory Table + Actionable Reorder List -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+      <!-- Left 2 Columns: Live Inventory Table with Quick Search -->
+      <section class="lg:col-span-2 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="p-4 border-b border-slate-200 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2">
+              <h2 class="font-bold text-base">Live Store Inventory</h2>
+              <select id="statusFilter" onchange="renderDashboard()"
+                class="text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white">
+                <option value="ALL">All Items</option>
+                <option value="OUT_OF_STOCK">⛔ Missing / Out of Stock</option>
+                <option value="LOW_STOCK">🔴 Low Stock Only</option>
+                <option value="OVERSTOCK">🟡 Overstocked Only</option>
+                <option value="HEALTHY">🟢 Healthy Only</option>
+              </select>
+            </div>
+            <div class="flex gap-2">
+              <button onclick="openDealerModal()"
+                class="owner-only px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 hover:bg-slate-100">
+                + New Dealer
+              </button>
+              <button onclick="openAddProductModal()"
+                class="owner-only px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-900 text-white hover:bg-slate-800">
+                + Register Product
+              </button>
+            </div>
+          </div>
+
+          <!-- Retailer Helper: Instant Search Bar -->
+          <div class="relative">
+            <input id="searchInput" type="text" oninput="renderDashboard()"
+              placeholder="🔍 Quick search product name, category, or dealer (e.g., Bulb, Pipe, Balaji)..."
+              class="w-full px-3.5 py-2 text-xs rounded-lg bg-slate-50 border border-slate-200 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-50 text-slate-500 text-xs uppercase border-b border-slate-200">
+                <th class="py-3 px-4">Product & Dealer</th>
+                <th class="py-3 px-3 text-center">1-Tap Stock</th>
+                <th class="py-3 px-3 text-center">Sold Today</th>
+                <th class="py-3 px-3 text-right">7d Velocity</th>
+                <th class="py-3 px-3 text-center">Status</th>
+                <th class="py-3 px-4 text-right">Quick Action</th>
+              </tr>
+            </thead>
+            <tbody id="inventoryTableBody" class="divide-y divide-slate-100 text-sm"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Right Column: Smart Reorder & Supplier WhatsApp Queue -->
+      <section class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 flex flex-col justify-between">
+        <div>
+          <h2 class="font-bold text-base text-slate-900 mb-1">🚨 Priority Reorder Queue</h2>
+          <p class="text-xs text-slate-500 mb-4">Missing & low-stock items with 1-click WhatsApp dealer orders and instant restock.</p>
+          <div id="reorderList" class="space-y-3"></div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <!-- APPLICATION FOOTER -->
+  <footer class="bg-slate-900 text-slate-400 border-t border-slate-800 mt-10">
+    <div class="max-w-7xl mx-auto px-4 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs">
+      <div class="flex items-center gap-2.5">
+        <span class="bg-emerald-500 text-slate-950 font-bold px-2 py-0.5 rounded text-xs">SP</span>
+        <div>
+          <span class="font-semibold text-white">StockPulse</span> — Intelligent Retail Inventory & Stock Shortage Prevention
+          <p class="text-[11px] text-slate-500">Built for local retailers, pharmacies & hardware stores • Powered by Google Cloud Firestore & Gemini 3.5 Flash-Lite</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-4">
+        <button onclick="openTallyModal()" class="hover:text-white transition">Daily Tally</button>
+        <button onclick="openMissingModal()" class="hover:text-white transition">Missing Items</button>
+        <button onclick="openReportsModal('DAILY')" class="owner-only hover:text-white transition">Reports</button>
+        <button onclick="openDealerModal()" class="owner-only hover:text-white transition">Dealers</button>
+        <span class="text-slate-600">|</span>
+        <span class="text-[11px] text-slate-500">Owner Demo PIN: <strong class="text-slate-300">1234</strong></span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- MODAL 1: SALES & STOCK REPORTS (Daily, Weekly, Custom Selected Days) -->
+  <div id="reportsModal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-4xl w-full p-6 space-y-4 shadow-xl max-h-[90vh] flex flex-col">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+        <div>
+          <h3 class="font-bold text-lg text-slate-900">📊 Inventory & Sales Reports</h3>
+          <p class="text-xs text-slate-500">Analyze daily counter movement, weekly performance, or any custom date range.</p>
+        </div>
+        <div class="flex gap-2">
+          <button onclick="exportReportCsv()" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-500">
+            ⬇️ Download CSV
+          </button>
+          <button onclick="window.print()" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 text-white hover:bg-slate-700">
+            🖨️ Print Report
+          </button>
+          <button onclick="closeModal('reportsModal')" class="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300">
+            ✕ Close
+          </button>
+        </div>
+      </div>
+
+      <!-- Report Mode Tabs + Custom Date Picker -->
+      <div class="flex flex-wrap items-center justify-between gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200">
+        <div class="flex gap-2">
+          <button onclick="setReportMode('DAILY')" id="tabDAILY"
+            class="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-indigo-600 text-white">
+            📅 Today's Report
+          </button>
+          <button onclick="setReportMode('WEEKLY')" id="tabWEEKLY"
+            class="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-white border border-slate-300 text-slate-700">
+            📆 Weekly Report (7 Days)
+          </button>
+          <button onclick="setReportMode('CUSTOM')" id="tabCUSTOM"
+            class="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-white border border-slate-300 text-slate-700">
+            🗓️ Selected Days Report
+          </button>
+        </div>
+
+        <!-- Custom Date Range Inputs -->
+        <div id="customDateRangeBox" class="hidden flex flex-wrap items-center gap-2 text-xs">
+          <label class="font-semibold text-slate-600">From:</label>
+          <input type="date" id="reportStartDate" class="border border-slate-300 rounded-lg px-2.5 py-1 bg-white" />
+          <label class="font-semibold text-slate-600">To:</label>
+          <input type="date" id="reportEndDate" class="border border-slate-300 rounded-lg px-2.5 py-1 bg-white" />
+          <button onclick="renderReportContent()" class="px-3 py-1 rounded-lg bg-indigo-600 text-white font-semibold">
+            Apply Dates
+          </button>
+        </div>
+      </div>
+
+      <!-- Printable Report Body -->
+      <div id="reportPrintableArea" class="overflow-y-auto flex-1 space-y-4">
+        <div class="flex justify-between items-center">
+          <h4 id="reportHeadingText" class="font-bold text-sm text-slate-800">Today's Stock Movement Report</h4>
+          <span id="reportPeriodLabel" class="text-xs text-slate-500"></span>
+        </div>
+
+        <!-- Summary Strip -->
+        <div class="grid grid-cols-3 gap-3">
+          <div class="p-3 rounded-xl bg-indigo-50 border border-indigo-100">
+            <p class="text-[11px] font-semibold text-indigo-700 uppercase">Total Units Sold (OUT)</p>
+            <p id="repTotalOut" class="text-xl font-bold text-indigo-900 mt-0.5">0</p>
+          </div>
+          <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-100">
+            <p class="text-[11px] font-semibold text-emerald-700 uppercase">Total Units Restocked (IN)</p>
+            <p id="repTotalIn" class="text-xl font-bold text-emerald-900 mt-0.5">0</p>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-100 border border-slate-200">
+            <p class="text-[11px] font-semibold text-slate-600 uppercase">Est. Cost Value Sold</p>
+            <p id="repTotalValue" class="text-xl font-bold text-slate-900 mt-0.5">₹0</p>
+          </div>
+        </div>
+
+        <!-- Item-wise Breakdown Table -->
+        <div class="border border-slate-200 rounded-xl overflow-hidden">
+          <table class="w-full text-xs text-left">
+            <thead class="bg-slate-100 text-slate-600 uppercase border-b border-slate-200">
+              <tr>
+                <th class="py-2.5 px-3">Product Name</th>
+                <th class="py-2.5 px-3">Category</th>
+                <th class="py-2.5 px-3 text-center">Units Sold (OUT)</th>
+                <th class="py-2.5 px-3 text-center">Stock Added (IN)</th>
+                <th class="py-2.5 px-3 text-center">Closing Stock</th>
+                <th class="py-2.5 px-3 text-right">Value Sold</th>
+              </tr>
+            </thead>
+            <tbody id="reportTableBody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 2: MISSING ITEMS & SHELF SHORTAGE TRACKER -->
+  <div id="missingModal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-xl w-full p-6 space-y-4 shadow-xl max-h-[85vh] flex flex-col">
+      <div>
+        <h3 class="font-bold text-lg text-rose-700">⚠️ Missing & Out-of-Stock Items</h3>
+        <p class="text-xs text-slate-500">Items at 0 stock or manually flagged as missing/damaged by counter staff.</p>
+      </div>
+
+      <!-- Flag a Missing / Damaged Item Quickly -->
+      <div class="p-3.5 rounded-xl bg-rose-50/70 border border-rose-200 space-y-2">
+        <p class="text-xs font-bold uppercase text-rose-800">Report Missing / Damaged Stock</p>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <select id="missingProdSelect" class="sm:col-span-2 px-3 py-2 text-xs border border-rose-200 rounded-lg bg-white"></select>
+          <input id="missingQtyInput" type="number" min="1" placeholder="Missing Qty"
+            class="px-3 py-2 text-xs border border-rose-200 rounded-lg bg-white" />
+        </div>
+        <div class="flex gap-2">
+          <input id="missingReasonInput" type="text" placeholder="Note (e.g., Shelf empty / Broken piece / Customer requested)"
+            class="flex-1 px-3 py-1.5 text-xs border border-rose-200 rounded-lg bg-white" />
+          <button onclick="submitMissingReport()"
+            class="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-rose-700 text-white hover:bg-rose-600">
+            Flag Missing
+          </button>
+        </div>
+      </div>
+
+      <!-- List of Zero-Stock / Missing Items -->
+      <div class="overflow-y-auto flex-1 space-y-2" id="missingListContainer"></div>
+
+      <div class="flex justify-end">
+        <button onclick="closeModal('missingModal')" class="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 3: API & Firebase Config -->
+  <div id="configModal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-xl">
+      <h3 class="font-bold text-lg">⚙️ Connect Google AI & Firebase</h3>
+      <div>
+        <label class="block text-xs font-semibold mb-1">Google Gemini API Key</label>
+        <input id="geminiKeyInput" type="password" placeholder="AIzaSy..."
+          class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+      </div>
+      <div>
+        <label class="block text-xs font-semibold mb-1">Firebase Config JSON</label>
+        <textarea id="firebaseConfigInput" rows="6"
+          placeholder='{"apiKey": "...", "authDomain": "...", "projectId": "...", "storageBucket": "...", "messagingSenderId": "...", "appId": "..."}'
+          class="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"></textarea>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button onclick="closeModal('configModal')" class="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300">Cancel</button>
+        <button onclick="saveConfigs()" class="px-4 py-2 text-xs font-semibold rounded-lg bg-indigo-600 text-white hover:bg-indigo-500">Save & Connect</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 4: End-of-Day Rapid Tally -->
+  <div id="tallyModal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-2xl w-full p-6 space-y-4 shadow-xl max-h-[85vh] flex flex-col">
+      <div>
+        <h3 class="font-bold text-lg">📋 End-of-Day Rapid Tally Mode</h3>
+        <p class="text-xs text-slate-500">Enter units sold or received today down the column and save all at once.</p>
+      </div>
+      <div class="overflow-y-auto flex-1 border border-slate-200 rounded-lg">
+        <table class="w-full text-sm text-left">
+          <thead class="bg-slate-50 text-xs uppercase text-slate-500 sticky top-0">
+            <tr>
+              <th class="py-2.5 px-3">Product Name</th>
+              <th class="py-2.5 px-3 text-center">Current</th>
+              <th class="py-2.5 px-3 text-center">Sold Today (OUT)</th>
+              <th class="py-2.5 px-3 text-center">Received Today (IN)</th>
+            </tr>
+          </thead>
+          <tbody id="tallyTableBody" class="divide-y divide-slate-100"></tbody>
+        </table>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button onclick="closeModal('tallyModal')" class="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300">Cancel</button>
+        <button onclick="submitRapidTally()" class="px-4 py-2 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-500">Save All Movements</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 5: Register New Product -->
+  <div id="addProductModal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-6 space-y-3 shadow-xl">
+      <h3 class="font-bold text-lg">+ Register New Product</h3>
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Product Name *</label>
+        <input id="newProdName" type="text" placeholder="e.g., 15A Modular Switch" class="w-full px-3 py-2 text-sm border rounded-lg" />
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Category</label>
+          <input id="newProdCategory" type="text" placeholder="e.g., Electrical" class="w-full px-3 py-2 text-sm border rounded-lg" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Dealer / Supplier *</label>
+          <select id="newProdSupplier" class="w-full px-3 py-2 text-sm border rounded-lg bg-white"></select>
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Initial Stock Qty</label>
+          <input id="newProdStock" type="number" placeholder="10" class="w-full px-3 py-2 text-sm border rounded-lg" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Cost Price (₹)</label>
+          <input id="newProdCost" type="number" placeholder="85" class="w-full px-3 py-2 text-sm border rounded-lg" />
+        </div>
+      </div>
+      <div class="grid grid-cols-3 gap-2">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Min Alert</label>
+          <input id="newProdMin" type="number" placeholder="10" class="w-full px-3 py-2 text-sm border rounded-lg" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Target Stock</label>
+          <input id="newProdTarget" type="number" placeholder="40" class="w-full px-3 py-2 text-sm border rounded-lg" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Max Limit</label>
+          <input id="newProdMax" type="number" placeholder="80" class="w-full px-3 py-2 text-sm border rounded-lg" />
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button onclick="closeModal('addProductModal')" class="px-4 py-2 text-xs rounded-lg border">Cancel</button>
+        <button onclick="createNewProduct()" class="px-4 py-2 text-xs font-semibold rounded-lg bg-slate-900 text-white">Save Product</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 6: Manage & Add New Dealers -->
+  <div id="dealerModal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-xl max-h-[85vh] flex flex-col">
+      <div>
+        <h3 class="font-bold text-lg">🚚 Dealers & Wholesalers</h3>
+        <p class="text-xs text-slate-500">Add suppliers so StockPulse knows delivery lead times and WhatsApp numbers.</p>
+      </div>
+      <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+        <p class="text-xs font-bold uppercase text-slate-600">+ Add New Dealer</p>
+        <input id="newDealerName" type="text" placeholder="Dealer Name (e.g., Sri Venkateshwara Traders)"
+          class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white" />
+        <div class="grid grid-cols-2 gap-2">
+          <input id="newDealerPhone" type="text" placeholder="WhatsApp (e.g., 919876543210)"
+            class="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white" />
+          <input id="newDealerLead" type="number" min="1" placeholder="Delivery Days (e.g., 2)"
+            class="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white" />
+        </div>
+        <button onclick="createNewDealer()"
+          class="w-full py-2 text-xs font-semibold rounded-lg bg-sky-600 text-white hover:bg-sky-500 transition">
+          Save Dealer
+        </button>
+      </div>
+      <div class="overflow-y-auto flex-1 space-y-2">
+        <p class="text-xs font-bold uppercase text-slate-500">Registered Dealers</p>
+        <div id="dealerListContainer" class="space-y-2"></div>
+      </div>
+      <div class="flex justify-end">
+        <button onclick="closeModal('dealerModal')" class="px-4 py-2 text-xs font-medium rounded-lg border border-slate-300">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Firebase SDK + Core App Logic -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+    import { getFirestore, collection, doc, setDoc, onSnapshot, writeBatch } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+
+    let db = null;
+    let useFirestore = false;
+    let products = [];
+    let movements = [];
+    let suppliers = [];
+    let lastUndoStack = null;
+    let pendingBillItems = [];
+    let selectedLoginRoleType = "OWNER";
+    let currentUserRole = sessionStorage.getItem("sp_role") || null;
+    let currentUserName = sessionStorage.getItem("sp_user_name") || "Owner";
+    let activeReportMode = "DAILY";
+    let latestReportRows = [];
+
+    // --- 1. ROLE LOGIN SYSTEM (OWNER VS WORKER) ---
+    window.selectLoginRole = function(role) {
+      selectedLoginRoleType = role;
+      const ownerCard = document.getElementById("roleCardOwner");
+      const workerCard = document.getElementById("roleCardWorker");
+      if (role === "OWNER") {
+        ownerCard.className = "p-4 rounded-xl border-2 border-indigo-600 bg-indigo-50/60 text-left transition";
+        workerCard.className = "p-4 rounded-xl border-2 border-slate-200 hover:border-emerald-500 text-left transition";
+        document.getElementById("ownerPinBox").classList.remove("hidden");
+        document.getElementById("workerNameBox").classList.add("hidden");
+      } else {
+        workerCard.className = "p-4 rounded-xl border-2 border-emerald-600 bg-emerald-50/60 text-left transition";
+        ownerCard.className = "p-4 rounded-xl border-2 border-slate-200 hover:border-indigo-500 text-left transition";
+        document.getElementById("workerNameBox").classList.remove("hidden");
+        document.getElementById("ownerPinBox").classList.add("hidden");
+      }
+      document.getElementById("loginErrorMsg").classList.add("hidden");
+    };
+
+    window.completeLogin = function() {
+      if (selectedLoginRoleType === "OWNER") {
+        const pin = document.getElementById("ownerPinInput").value.trim();
+        if (pin !== "1234") {
+          document.getElementById("loginErrorMsg").classList.remove("hidden");
+          return;
+        }
+        currentUserRole = "OWNER";
+        currentUserName = "Retail Owner";
+      } else {
+        currentUserRole = "WORKER";
+        currentUserName = document.getElementById("workerNameInput").value.trim() || "Counter Worker";
+      }
+      sessionStorage.setItem("sp_role", currentUserRole);
+      sessionStorage.setItem("sp_user_name", currentUserName);
+      applyRolePermissions();
+      document.getElementById("loginScreen").classList.add("hidden");
+    };
+
+    window.switchUserLogout = function() {
+      sessionStorage.removeItem("sp_role");
+      document.getElementById("loginScreen").classList.remove("hidden");
+    };
+
+    function applyRolePermissions() {
+      const badge = document.getElementById("activeRoleBadge");
+      const ownerEls = document.querySelectorAll(".owner-only");
+      if (currentUserRole === "WORKER") {
+        badge.textContent = `🧑‍💼 Worker (${currentUserName})`;
+        badge.className = "text-xs px-2.5 py-0.5 rounded-full bg-emerald-900/80 text-emerald-200 border border-emerald-700";
+        ownerEls.forEach(el => el.classList.add("hidden"));
+      } else {
+        badge.textContent = "👑 Retail Owner";
+        badge.className = "text-xs px-2.5 py-0.5 rounded-full bg-indigo-900/80 text-indigo-200 border border-indigo-700";
+        ownerEls.forEach(el => el.classList.remove("hidden"));
+      }
+    }
+
+    // --- 2. INITIALIZATION & FIREBASE CONNECTION ---
+    async function initApp() {
+      if (currentUserRole) {
+        document.getElementById("loginScreen").classList.add("hidden");
+        applyRolePermissions();
+      }
+
+      const savedFirebase = localStorage.getItem("stockpulse_firebase_config");
+      const savedGemini = localStorage.getItem("stockpulse_gemini_key");
+      if (savedGemini) document.getElementById("geminiKeyInput").value = savedGemini;
+      if (savedFirebase) document.getElementById("firebaseConfigInput").value = savedFirebase;
+
+      if (savedFirebase) {
+        try {
+          const parsedConfig = parseLooseJson(savedFirebase);
+          const app = initializeApp(parsedConfig);
+          db = getFirestore(app);
+          useFirestore = true;
+          updateDbBadge("🔥 Cloud Firestore Live", "text-emerald-300");
+          listenToFirestore();
+          return;
+        } catch (err) {
+          console.error("Firebase init failed:", err);
+        }
+      }
+
+      updateDbBadge("💾 Local Demo Mode (Add Firebase Key)", "text-amber-300");
+      loadFromLocalStorage();
+    }
+
+    function updateDbBadge(text, colorClass) {
+      const badge = document.getElementById("dbStatusBadge");
+      badge.textContent = text;
+      badge.className = `ml-1 text-xs px-2.5 py-0.5 rounded-full bg-slate-800 border border-slate-700 ${colorClass}`;
+    }
+
+    function listenToFirestore() {
+      onSnapshot(collection(db, "products"), (snap) => {
+        products = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        recalculateAllMetrics();
+        renderDashboard();
+      });
+      onSnapshot(collection(db, "movements"), (snap) => {
+        movements = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        recalculateAllMetrics();
+        renderDashboard();
+      });
+      onSnapshot(collection(db, "suppliers"), (snap) => {
+        suppliers = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        recalculateAllMetrics();
+        renderDashboard();
+      });
+    }
+
+    function loadFromLocalStorage() {
+      products = JSON.parse(localStorage.getItem("sp_products") || "[]");
+      movements = JSON.parse(localStorage.getItem("sp_movements") || "[]");
+      suppliers = JSON.parse(localStorage.getItem("sp_suppliers") || "[]");
+      if (products.length === 0) {
+        seedSampleData();
+      } else {
+        recalculateAllMetrics();
+        renderDashboard();
+      }
+    }
+
+    function saveToLocalStorage() {
+      localStorage.setItem("sp_products", JSON.stringify(products));
+      localStorage.setItem("sp_movements", JSON.stringify(movements));
+      localStorage.setItem("sp_suppliers", JSON.stringify(suppliers));
+    }
+
+    // --- 3. 7-DAY VELOCITY, MISSING ITEMS & REORDER ENGINE ---
+    function recalculateAllMetrics() {
+      const now = Date.now();
+      const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+      const startOfToday = new Date();
+      startOfToday.setHours(0, 0, 0, 0);
+      const todayMs = startOfToday.getTime();
+
+      products.forEach(p => {
+        const recentOuts = movements.filter(m =>
+          m.productId === p.id &&
+          m.type === "OUT" &&
+          (now - new Date(m.timestamp).getTime()) <= sevenDaysMs
+        );
+        const totalSold7d = recentOuts.reduce((sum, m) => sum + Number(m.quantity), 0);
+
+        const soldToday = movements
+          .filter(m =>
+            m.productId === p.id &&
+            m.type === "OUT" &&
+            m.source !== "SEED_HISTORY" &&
+            new Date(m.timestamp).getTime() >= todayMs
+          )
+          .reduce((sum, m) => sum + Number(m.quantity), 0);
+
+        const avgDailySales = Number((totalSold7d / 7).toFixed(2));
+        const supplier = suppliers.find(s => s.id === p.supplierId) || { leadTimeDays: 2, name: "Unassigned Dealer", phone: "919876543210" };
+        const daysLeft = avgDailySales > 0 ? Number((p.currentStock / avgDailySales).toFixed(1)) : 999;
+
+        let status = "HEALTHY";
+        if (p.currentStock === 0 || p.missingFlagged) {
+          status = "OUT_OF_STOCK";
+        } else if (p.currentStock <= p.minThreshold || daysLeft <= supplier.leadTimeDays) {
+          status = "LOW_STOCK";
+        } else if (p.currentStock > p.maxThreshold || (avgDailySales > 0 && daysLeft > 45) || (avgDailySales === 0 && p.currentStock > p.targetStock)) {
+          status = "OVERSTOCK";
+        }
+
+        const suggestedOrder = (status === "LOW_STOCK" || status === "OUT_OF_STOCK")
+          ? Math.max(1, Math.ceil((p.targetStock - p.currentStock) + (avgDailySales * supplier.leadTimeDays)))
+          : 0;
+
+        p.soldToday = soldToday;
+        p.avgDailySales = avgDailySales;
+        p.daysLeft = daysLeft;
+        p.status = status;
+        p.suggestedOrder = suggestedOrder;
+        p.supplier = supplier;
+      });
+    }
+
+    // --- 4. STOCK MOVEMENT RECORDING ---
+    window.recordStockBatch = async function(changes, source = "MANUAL") {
+      const validChanges = changes.filter(c => c.quantity > 0);
+      if (validChanges.length === 0) return;
+
+      lastUndoStack = JSON.parse(JSON.stringify({ products, movements }));
+      document.getElementById("undoBtn").disabled = false;
+
+      const timestamp = new Date().toISOString();
+
+      if (useFirestore) {
+        const batch = writeBatch(db);
+        validChanges.forEach(change => {
+          const prod = products.find(p => p.id === change.productId);
+          if (!prod) return;
+          const delta = change.type === "IN" ? change.quantity : -change.quantity;
+          const newStock = Math.max(0, prod.currentStock + delta);
+          const clearFlag = change.type === "IN" && newStock > 0 ? false : (prod.missingFlagged || false);
+
+          batch.update(doc(db, "products", prod.id), {
+            currentStock: newStock,
+            missingFlagged: clearFlag,
+            updatedAt: timestamp
+          });
+
+          const movId = "mov_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6);
+          batch.set(doc(db, "movements", movId), {
+            productId: prod.id,
+            productName: prod.name,
+            type: change.type,
+            quantity: Number(change.quantity),
+            source,
+            loggedBy: currentUserName,
+            note: change.note || "",
+            timestamp
+          });
+        });
+        await batch.commit();
+      } else {
+        validChanges.forEach(change => {
+          const prod = products.find(p => p.id === change.productId);
+          if (!prod) return;
+          const delta = change.type === "IN" ? change.quantity : -change.quantity;
+          prod.currentStock = Math.max(0, prod.currentStock + delta);
+          if (change.type === "IN" && prod.currentStock > 0) prod.missingFlagged = false;
+          movements.push({
+            id: "mov_" + Date.now() + Math.random(),
+            productId: prod.id,
+            productName: prod.name,
+            type: change.type,
+            quantity: Number(change.quantity),
+            source,
+            loggedBy: currentUserName,
+            note: change.note || "",
+            timestamp
+          });
+        });
+        saveToLocalStorage();
+        recalculateAllMetrics();
+        renderDashboard();
+      }
+    };
+
+    window.quickAdjust = function(productId, delta) {
+      const type = delta > 0 ? "IN" : "OUT";
+      window.recordStockBatch([{ productId, type, quantity: Math.abs(delta) }], "1_TAP");
+    };
+
+    window.quickReceiveOrder = function(productId, qty) {
+      window.recordStockBatch([{ productId, type: "IN", quantity: qty, note: "Dealer delivery received" }], "QUICK_RESTOCK");
+    };
+
+    window.undoLastAction = async function() {
+      if (!lastUndoStack) return;
+      products = lastUndoStack.products;
+      movements = lastUndoStack.movements;
+      lastUndoStack = null;
+      document.getElementById("undoBtn").disabled = true;
+
+      if (useFirestore) {
+        const batch = writeBatch(db);
+        products.forEach(p => batch.set(doc(db, "products", p.id), p));
+        await batch.commit();
+      } else {
+        saveToLocalStorage();
+        recalculateAllMetrics();
+        renderDashboard();
+      }
+    };
+
+    // --- 5. VOICE INPUT + GEMINI API (TEXT, BILL CONFIRM, FORECAST) ---
+    window.startVoiceInput = function() {
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRecognition) {
+        alert("Voice recognition is supported in Google Chrome / Edge. You can type your update directly in the box.");
+        return;
+      }
+      const recognition = new SpeechRecognition();
+      recognition.lang = "en-IN";
+      const micBtn = document.getElementById("micBtn");
+      micBtn.textContent = "🔴";
+      recognition.start();
+
+      recognition.onresult = (event) => {
+        const transcript = event.results[0][0].transcript;
+        document.getElementById("nlInput").value = transcript;
+        micBtn.textContent = "🎤";
+        window.processNaturalLanguage();
+      };
+      recognition.onerror = () => { micBtn.textContent = "🎤"; };
+      recognition.onend = () => { micBtn.textContent = "🎤"; };
+    };
+
+    async function callGemini(parts, jsonSchemaMode = false) {
+      const apiKey = localStorage.getItem("stockpulse_gemini_key");
+      if (!apiKey) {
+        openConfigModal();
+        throw new Error("Please paste your free Google Gemini API key first.");
+      }
+
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`;
+      const body = {
+        contents: [{ parts }],
+        generationConfig: jsonSchemaMode ? { responseMimeType: "application/json" } : {}
+      };
+
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || "Gemini API error");
+      return data.candidates[0].content.parts[0].text;
+    }
+
+    window.processNaturalLanguage = async function() {
+      const inputEl = document.getElementById("nlInput");
+      const text = inputEl.value.trim();
+      if (!text) return;
+
+      const feedback = document.getElementById("aiFeedbackBox");
+      feedback.classList.remove("hidden");
+      feedback.innerHTML = `<p class="text-indigo-600 font-medium animate-pulse">✨ Gemini is parsing your stock update...</p>`;
+
+      try {
+        const catalogList = products.map(p => ({ id: p.id, name: p.name }));
+        const prompt = `You are an inventory parser for an Indian retail store (understands English, Hinglish, and Telugu-English). Match the user's message to the product catalog below and return ONLY a JSON array of objects with keys: "productId" (string), "productName" (string), "type" ("IN" for received/bought/restocked, "OUT" for sold/used), and "quantity" (number).
+Catalog: ${JSON.stringify(catalogList)}
+User message: "${text}"`;
+
+        const rawJson = await callGemini([{ text: prompt }], true);
+        const parsed = JSON.parse(rawJson);
+
+        if (!Array.isArray(parsed) || parsed.length === 0) {
+          feedback.innerHTML = `<p class="text-amber-700">Could not match any catalog items from that note. Try mentioning the item name and quantity.</p>`;
+          return;
+        }
+
+        await window.recordStockBatch(parsed, "GEMINI_VOICE_TEXT");
+        inputEl.value = "";
+        feedback.innerHTML = `
+          <p class="font-semibold text-emerald-700 mb-1">✅ Updated ${parsed.length} item(s) via Gemini:</p>
+          <ul class="list-disc pl-5 text-xs space-y-0.5 text-slate-700">
+            ${parsed.map(i => `<li><strong>${i.type === "IN" ? "+ Stock In" : "- Stock Out"}:</strong> ${i.quantity} × ${i.productName}</li>`).join("")}
+          </ul>`;
+      } catch (err) {
+        feedback.innerHTML = `<p class="text-red-600 text-xs">Error: ${err.message}</p>`;
+      }
+    };
+
+    window.processBillPhoto = async function(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      const feedback = document.getElementById("aiFeedbackBox");
+      feedback.classList.remove("hidden");
+      feedback.innerHTML = `<p class="text-indigo-600 font-medium animate-pulse">📸 Gemini Vision is reading your supplier bill...</p>`;
+
+      try {
+        const base64Data = await fileToBase64(file);
+        const catalogList = products.map(p => ({ id: p.id, name: p.name }));
+        const prompt = `Read this supplier invoice/delivery receipt photo. Extract all delivered items, match them to the closest product in the catalog below, and return ONLY a JSON array of objects with keys: "productId", "productName", "type" (always "IN"), and "quantity" (number).
+Catalog: ${JSON.stringify(catalogList)}`;
+
+        const rawJson = await callGemini([
+          { text: prompt },
+          { inlineData: { mimeType: file.type, data: base64Data } }
+        ], true);
+
+        pendingBillItems = JSON.parse(rawJson);
+        if (!Array.isArray(pendingBillItems) || pendingBillItems.length === 0) {
+          feedback.innerHTML = `<p class="text-amber-700">No matching store items found in this image.</p>`;
+          return;
+        }
+
+        feedback.innerHTML = `
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <p class="font-semibold text-indigo-800">📸 Bill Extracted (${pendingBillItems.length} items) — Please Confirm Stock-In:</p>
+            <div class="flex gap-2">
+              <button onclick="confirmBillStockIn()" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-500">
+                ✅ Confirm Stock-In
+              </button>
+              <button onclick="document.getElementById('aiFeedbackBox').classList.add('hidden')" class="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300">
+                Cancel
+              </button>
+            </div>
+          </div>
+          <ul class="list-disc pl-5 text-xs space-y-0.5 text-slate-700">
+            ${pendingBillItems.map(i => `<li><strong>+${i.quantity} units:</strong> ${i.productName}</li>`).join("")}
+          </ul>`;
+      } catch (err) {
+        feedback.innerHTML = `<p class="text-red-600 text-xs">Scan Error: ${err.message}</p>`;
+      } finally {
+        event.target.value = "";
+      }
+    };
+
+    window.confirmBillStockIn = async function() {
+      if (pendingBillItems.length === 0) return;
+      await window.recordStockBatch(pendingBillItems, "GEMINI_BILL_SCAN");
+      const count = pendingBillItems.length;
+      pendingBillItems = [];
+      document.getElementById("aiFeedbackBox").innerHTML = `<p class="font-semibold text-emerald-700">✅ Confirmed! Added ${count} restocked item(s) to live inventory.</p>`;
+    };
+
+    window.generateAiInsights = async function() {
+      const feedback = document.getElementById("aiFeedbackBox");
+      feedback.classList.remove("hidden");
+      feedback.innerHTML = `<p class="text-indigo-600 font-medium animate-pulse">🧠 Gemini is analyzing 7-day sales velocity, missing items, and excess cash...</p>`;
+
+      try {
+        const summary = products.map(p => ({
+          name: p.name,
+          dealer: p.supplier?.name,
+          stock: p.currentStock,
+          soldToday: p.soldToday,
+          avgDailySales7d: p.avgDailySales,
+          daysLeft: p.daysLeft,
+          status: p.status,
+          suggestedOrder: p.suggestedOrder
+        }));
+
+        const prompt = `You are a practical retail inventory advisor for a local shopkeeper. Analyze this inventory snapshot and give 3 crisp bullet points covering:
+1. Urgent missing/low-stock risks & exact dealers to contact today.
+2. How to free up cash from overstocked/slow items.
+3. One smart stocking tip based on today's & 7-day velocity.
+Format in clean HTML (<ul><li>...</li></ul>).
+Data: ${JSON.stringify(summary)}`;
+
+        const htmlAdvice = await callGemini([{ text: prompt }], false);
+        feedback.innerHTML = `
+          <div class="flex justify-between items-center mb-2">
+            <span class="font-bold text-slate-900">🧠 Gemini Smart Demand & Stocking Briefing</span>
+            <button onclick="document.getElementById('aiFeedbackBox').classList.add('hidden')" class="text-xs text-slate-400 hover:text-slate-700">✕ Close</button>
+          </div>
+          <div class="text-xs text-slate-700 space-y-1 leading-relaxed">${htmlAdvice.replace(/```html|```/g, "")}</div>`;
+      } catch (err) {
+        feedback.innerHTML = `<p class="text-red-600 text-xs">Error: ${err.message}</p>`;
+      }
+    };
+
+    // --- 6. MISSING ITEMS TRACKER ---
+    window.openMissingModal = function() {
+      const select = document.getElementById("missingProdSelect");
+      select.innerHTML = products.map(p => `<option value="${p.id}">${p.name} (Current: ${p.currentStock})</option>`).join("");
+      renderMissingList();
+      document.getElementById("missingModal").classList.remove("hidden");
+    };
+
+    window.submitMissingReport = async function() {
+      const pid = document.getElementById("missingProdSelect").value;
+      const qty = Number(document.getElementById("missingQtyInput").value) || 0;
+      const reason = document.getElementById("missingReasonInput").value.trim() || "Flagged missing on shelf";
+      const prod = products.find(p => p.id === pid);
+      if (!prod) return;
+
+      if (qty > 0) {
+        await window.recordStockBatch([{ productId: pid, type: "OUT", quantity: qty, note: reason }], "MISSING_FLAG");
+      }
+
+      if (useFirestore) {
+        await setDoc(doc(db, "products", pid), { missingFlagged: true, missingNote: reason }, { merge: true });
+      } else {
+        prod.missingFlagged = true;
+        prod.missingNote = reason;
+        saveToLocalStorage();
+        recalculateAllMetrics();
+        renderDashboard();
+      }
+      document.getElementById("missingQtyInput").value = "";
+      document.getElementById("missingReasonInput").value = "";
+      renderMissingList();
+    };
+
+    function renderMissingList() {
+      const missingItems = products.filter(p => p.status === "OUT_OF_STOCK");
+      const container = document.getElementById("missingListContainer");
+      if (missingItems.length === 0) {
+        container.innerHTML = `<p class="text-xs text-emerald-700 bg-emerald-50 p-3 rounded-lg">✅ No missing or zero-stock items right now!</p>`;
+        return;
+      }
+      container.innerHTML = missingItems.map(p => {
+        const waText = encodeURIComponent(`URGENT: ${p.name} is completely OUT OF STOCK. Please send ${p.suggestedOrder} units today.`);
+        return `
+          <div class="p-3 rounded-xl border border-rose-200 bg-rose-50/50 flex items-center justify-between gap-2 text-xs">
+            <div>
+              <p class="font-bold text-slate-900">${p.name} <span class="text-rose-700">(Stock: ${p.currentStock})</span></p>
+              <p class="text-slate-500">${p.missingNote || "Zero stock on shelf"} • Dealer: ${p.supplier.name}</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <button onclick="quickReceiveOrder('${p.id}', ${p.suggestedOrder})"
+                class="px-2.5 py-1 rounded bg-emerald-600 text-white font-semibold hover:bg-emerald-500">
+                +Restock (${p.suggestedOrder})
+              </button>
+              <a href="https://wa.me/${p.supplier.phone}?text=${waText}" target="_blank"
+                class="px-2.5 py-1 rounded border border-emerald-600 text-emerald-700 font-semibold">
+                WhatsApp
+              </a>
+            </div>
+          </div>`;
+      }).join("");
+    }
+
+    // --- 7. DAILY, WEEKLY, & SELECTED DAYS REPORTS ---
+    window.openReportsModal = function(mode = "DAILY") {
+      const todayStr = new Date().toISOString().split("T")[0];
+      const weekAgoStr = new Date(Date.now() - 6 * 86400000).toISOString().split("T")[0];
+      if (!document.getElementById("reportStartDate").value) document.getElementById("reportStartDate").value = weekAgoStr;
+      if (!document.getElementById("reportEndDate").value) document.getElementById("reportEndDate").value = todayStr;
+      setReportMode(mode);
+      document.getElementById("reportsModal").classList.remove("hidden");
+    };
+
+    window.setReportMode = function(mode) {
+      activeReportMode = mode;
+      ["DAILY", "WEEKLY", "CUSTOM"].forEach(m => {
+        const btn = document.getElementById("tab" + m);
+        btn.className = m === mode
+          ? "px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-indigo-600 text-white"
+          : "px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-white border border-slate-300 text-slate-700";
+      });
+      document.getElementById("customDateRangeBox").classList.toggle("hidden", mode !== "CUSTOM");
+      renderReportContent();
+    };
+
+    window.renderReportContent = function() {
+      const now = new Date();
+      let startMs = 0;
+      let endMs = now.getTime();
+      let label = "";
+
+      if (activeReportMode === "DAILY") {
+        const start = new Date();
+        start.setHours(0, 0, 0, 0);
+        startMs = start.getTime();
+        document.getElementById("reportHeadingText").textContent = "📅 Daily Items Report (Today)";
+        label = start.toDateString();
+      } else if (activeReportMode === "WEEKLY") {
+        startMs = now.getTime() - 7 * 24 * 60 * 60 * 1000;
+        document.getElementById("reportHeadingText").textContent = "📆 Weekly Items Report (Last 7 Days)";
+        label = `${new Date(startMs).toLocaleDateString()} – ${now.toLocaleDateString()}`;
+      } else {
+        const sVal = document.getElementById("reportStartDate").value;
+        const eVal = document.getElementById("reportEndDate").value;
+        startMs = sVal ? new Date(sVal + "T00:00:00").getTime() : 0;
+        endMs = eVal ? new Date(eVal + "T23:59:59").getTime() : now.getTime();
+        document.getElementById("reportHeadingText").textContent = "🗓️ Selected Days Items Report";
+        label = `${sVal || "Start"} to ${eVal || "Today"}`;
+      }
+
+      document.getElementById("reportPeriodLabel").textContent = label;
+
+      const filteredMovs = movements.filter(m => {
+        const t = new Date(m.timestamp).getTime();
+        if (activeReportMode === "DAILY" && m.source === "SEED_HISTORY") return false;
+        return t >= startMs && t <= endMs;
+      });
+
+      let totalOut = 0;
+      let totalIn = 0;
+      let totalVal = 0;
+
+      latestReportRows = products.map(p => {
+        const pMovs = filteredMovs.filter(m => m.productId === p.id);
+        const sold = pMovs.filter(m => m.type === "OUT").reduce((s, m) => s + Number(m.quantity), 0);
+        const added = pMovs.filter(m => m.type === "IN").reduce((s, m) => s + Number(m.quantity), 0);
+        const val = sold * p.costPrice;
+        totalOut += sold;
+        totalIn += added;
+        totalVal += val;
+        return { name: p.name, category: p.category, sold, added, closing: p.currentStock, value: val };
+      });
+
+      document.getElementById("repTotalOut").textContent = totalOut + " units";
+      document.getElementById("repTotalIn").textContent = totalIn + " units";
+      document.getElementById("repTotalValue").textContent = "₹" + totalVal.toLocaleString("en-IN");
+
+      document.getElementById("reportTableBody").innerHTML = latestReportRows.map(r => `
+        <tr>
+          <td class="py-2.5 px-3 font-semibold text-slate-900">${r.name}</td>
+          <td class="py-2.5 px-3 text-slate-500">${r.category}</td>
+          <td class="py-2.5 px-3 text-center font-bold text-indigo-700">${r.sold}</td>
+          <td class="py-2.5 px-3 text-center font-semibold text-emerald-700">+${r.added}</td>
+          <td class="py-2.5 px-3 text-center font-medium">${r.closing}</td>
+          <td class="py-2.5 px-3 text-right font-semibold">₹${r.value.toLocaleString("en-IN")}</td>
+        </tr>
+      `).join("");
+    };
+
+    window.exportReportCsv = function() {
+      const headers = ["Product Name,Category,Units Sold (OUT),Stock Added (IN),Closing Stock,Cost Value Sold (INR)"];
+      const rows = latestReportRows.map(r => `"${r.name}","${r.category}",${r.sold},${r.added},${r.closing},${r.value}`);
+      const blob = new Blob([headers.concat(rows).join("\n")], { type: "text/csv" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `StockPulse_${activeReportMode}_Report.csv`;
+      a.click();
+    };
+
+    // --- 8. UI RENDERING ---
+    window.renderDashboard = function() {
+      const filter = document.getElementById("statusFilter").value;
+      const searchQuery = (document.getElementById("searchInput").value || "").toLowerCase().trim();
+
+      const missingItems = products.filter(p => p.status === "OUT_OF_STOCK");
+      const lowItems = products.filter(p => p.status === "LOW_STOCK");
+      const overItems = products.filter(p => p.status === "OVERSTOCK");
+      const deadCash = overItems.reduce((sum, p) => sum + Math.max(0, (p.currentStock - p.targetStock) * p.costPrice), 0);
+      const totalSoldToday = products.reduce((sum, p) => sum + (p.soldToday || 0), 0);
+      const soldValueToday = products.reduce((sum, p) => sum + ((p.soldToday || 0) * p.costPrice), 0);
+
+      document.getElementById("kpiTotal").textContent = products.length;
+      document.getElementById("kpiDealerCount").textContent = `${suppliers.length} registered dealers`;
+      document.getElementById("kpiSoldToday").textContent = totalSoldToday;
+      document.getElementById("kpiSoldValueToday").textContent = `₹${soldValueToday.toLocaleString("en-IN")} sold today`;
+      document.getElementById("kpiMissing").textContent = missingItems.length;
+      document.getElementById("navMissingCount").textContent = missingItems.length;
+      document.getElementById("kpiLow").textContent = lowItems.length;
+      document.getElementById("kpiOver").textContent = overItems.length;
+      document.getElementById("kpiDeadCash").textContent = "₹" + deadCash.toLocaleString("en-IN");
+
+      let filtered = filter === "ALL" ? products : products.filter(p => p.status === filter);
+      if (searchQuery) {
+        filtered = filtered.filter(p =>
+          p.name.toLowerCase().includes(searchQuery) ||
+          p.category.toLowerCase().includes(searchQuery) ||
+          (p.supplier?.name || "").toLowerCase().includes(searchQuery)
+        );
+      }
+
+      const tbody = document.getElementById("inventoryTableBody");
+      tbody.innerHTML = filtered.map(p => `
+        <tr class="hover:bg-slate-50/80 transition">
+          <td class="py-3 px-4">
+            <div class="font-semibold text-slate-900">${p.name}</div>
+            <div class="text-xs text-slate-400">${p.category} • 🚚 ${p.supplier.name} • ₹${p.costPrice}</div>
+          </td>
+          <td class="py-3 px-3">
+            <div class="flex items-center justify-center gap-2">
+              <button onclick="quickAdjust('${p.id}', -1)"
+                class="w-8 h-8 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 font-bold border border-red-200 transition">−</button>
+              <span class="w-10 text-center font-bold text-base">${p.currentStock}</span>
+              <button onclick="quickAdjust('${p.id}', 1)"
+                class="w-8 h-8 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold border border-emerald-200 transition">+</button>
+            </div>
+          </td>
+          <td class="py-3 px-3 text-center">
+            <span class="px-2.5 py-1 rounded-md text-xs font-bold ${p.soldToday > 0 ? "bg-indigo-50 text-indigo-700 border border-indigo-200" : "text-slate-400"}">
+              ${p.soldToday} sold
+            </span>
+          </td>
+          <td class="py-3 px-3 text-right">
+            <div class="font-medium text-slate-800">${p.avgDailySales}/day</div>
+            <div class="text-xs text-slate-400">${p.daysLeft === 999 ? "No sales" : p.daysLeft + "d left"}</div>
+          </td>
+          <td class="py-3 px-3 text-center">
+            <span class="text-[11px] font-semibold px-2.5 py-1 rounded-full badge-${p.status}">
+              ${p.status.replace(/_/g, " ")}
+            </span>
+          </td>
+          <td class="py-3 px-4 text-right font-semibold">
+            ${p.suggestedOrder > 0
+              ? `<button onclick="quickReceiveOrder('${p.id}', ${p.suggestedOrder})" title="Click when delivery arrives"
+                  class="px-2.5 py-1 text-xs rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100">
+                  +Receive ${p.suggestedOrder}
+                </button>`
+              : `<span class="text-slate-300">—</span>`}
+          </td>
+        </tr>
+      `).join("");
+
+      const urgentItems = [...missingItems, ...lowItems];
+      const reorderEl = document.getElementById("reorderList");
+      if (urgentItems.length === 0) {
+        reorderEl.innerHTML = `<div class="p-4 rounded-xl bg-emerald-50 text-emerald-800 text-xs font-medium">🎉 All stock levels are healthy!</div>`;
+      } else {
+        reorderEl.innerHTML = urgentItems.map(p => {
+          const isZero = p.status === "OUT_OF_STOCK";
+          const waText = encodeURIComponent(`Hello ${p.supplier.name}, please send a restock order for:\n• ${p.name}: ${p.suggestedOrder} units\nThank you!`);
+          return `
+            <div class="p-3 rounded-xl border ${isZero ? "border-rose-400 bg-rose-50/70" : "border-red-200 bg-red-50/40"} space-y-2">
+              <div class="flex justify-between items-start gap-2">
+                <div>
+                  <p class="font-semibold text-sm text-slate-900">${isZero ? "⛔ " : ""}${p.name}</p>
+                  <p class="text-xs text-slate-500">Stock: <strong>${p.currentStock}</strong> (Min ${p.minThreshold}) • ~${p.daysLeft}d left</p>
+                </div>
+                <span class="text-xs font-bold ${isZero ? "bg-rose-800" : "bg-red-600"} text-white px-2 py-0.5 rounded-md">Order ${p.suggestedOrder}</span>
+              </div>
+              <div class="flex items-center justify-between pt-1 border-t border-red-100">
+                <span class="text-[11px] text-slate-500">🚚 ${p.supplier.name}</span>
+                <a href="https://wa.me/${p.supplier.phone}?text=${waText}" target="_blank"
+                  class="text-xs font-semibold text-emerald-700 hover:text-emerald-800">
+                  📲 Order on WhatsApp →
+                </a>
+              </div>
+            </div>`;
+        }).join("");
+      }
+    };
+
+    // --- 9. DEALER, PRODUCT & SEED HELPERS ---
+    window.openDealerModal = function() {
+      renderDealerList();
+      document.getElementById("dealerModal").classList.remove("hidden");
+    };
+
+    function renderDealerList() {
+      const container = document.getElementById("dealerListContainer");
+      container.innerHTML = suppliers.length === 0
+        ? `<p class="text-xs text-slate-400">No dealers added yet.</p>`
+        : suppliers.map(s => `
+          <div class="p-3 rounded-lg border border-slate-200 flex items-center justify-between text-xs">
+            <div>
+              <p class="font-bold text-slate-900">${s.name}</p>
+              <p class="text-slate-500">📱 +${s.phone} • ⏱ ${s.leadTimeDays}d delivery lead</p>
+            </div>
+            <span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-medium">Active</span>
+          </div>`).join("");
+    }
+
+    window.createNewDealer = async function() {
+      const name = document.getElementById("newDealerName").value.trim();
+      const phone = document.getElementById("newDealerPhone").value.replace(/\D/g, "") || "919876543210";
+      const leadTimeDays = Number(document.getElementById("newDealerLead").value) || 2;
+      if (!name) return alert("Please enter a dealer name.");
+
+      const newDealer = { id: "sup_" + Date.now(), name, phone, leadTimeDays };
+      if (useFirestore) {
+        await setDoc(doc(db, "suppliers", newDealer.id), newDealer);
+      } else {
+        suppliers.push(newDealer);
+        saveToLocalStorage();
+        renderDashboard();
+      }
+      document.getElementById("newDealerName").value = "";
+      document.getElementById("newDealerPhone").value = "";
+      document.getElementById("newDealerLead").value = "";
+      renderDealerList();
+    };
+
+    window.openAddProductModal = function() {
+      const selectEl = document.getElementById("newProdSupplier");
+      selectEl.innerHTML = suppliers.length === 0
+        ? `<option value="sup_1">Default Wholesaler</option>`
+        : suppliers.map(s => `<option value="${s.id}">${s.name} (${s.leadTimeDays}d lead)</option>`).join("");
+      document.getElementById("addProductModal").classList.remove("hidden");
+    };
+
+    window.createNewProduct = async function() {
+      const name = document.getElementById("newProdName").value.trim();
+      if (!name) return alert("Please enter a product name.");
+      const newProd = {
+        id: "p_" + Date.now(),
+        name,
+        category: document.getElementById("newProdCategory").value.trim() || "General",
+        supplierId: document.getElementById("newProdSupplier").value || "sup_1",
+        costPrice: Number(document.getElementById("newProdCost").value) || 50,
+        currentStock: Number(document.getElementById("newProdStock").value) || 0,
+        minThreshold: Number(document.getElementById("newProdMin").value) || 10,
+        targetStock: Number(document.getElementById("newProdTarget").value) || 40,
+        maxThreshold: Number(document.getElementById("newProdMax").value) || 80
+      };
+      if (useFirestore) {
+        await setDoc(doc(db, "products", newProd.id), newProd);
+      } else {
+        products.push(newProd);
+        saveToLocalStorage();
+        recalculateAllMetrics();
+        renderDashboard();
+      }
+      document.getElementById("newProdName").value = "";
+      closeModal("addProductModal");
+    };
+
+    window.seedSampleData = async function() {
+      const sampleSuppliers = [
+        { id: "sup_1", name: "Sri Balaji Electricals", phone: "919876543210", leadTimeDays: 2 },
+        { id: "sup_2", name: "Deccan Pipes & Sanitary", phone: "919876543211", leadTimeDays: 3 },
+        { id: "sup_3", name: "Telangana Paints & Hardware", phone: "919876543212", leadTimeDays: 2 }
+      ];
+
+      const sampleProducts = [
+        { id: "p_1", name: "9W LED Bulb (Cool White)", category: "Electrical", costPrice: 65, currentStock: 9, minThreshold: 15, maxThreshold: 90, targetStock: 50, supplierId: "sup_1" },
+        { id: "p_2", name: "1-Inch CPVC Pipe (10ft)", category: "Plumbing", costPrice: 210, currentStock: 6, minThreshold: 12, maxThreshold: 60, targetStock: 35, supplierId: "sup_2" },
+        { id: "p_3", name: "15A Modular Power Switch", category: "Electrical", costPrice: 85, currentStock: 11, minThreshold: 10, maxThreshold: 80, targetStock: 45, supplierId: "sup_1" },
+        { id: "p_4", name: "Interior Emulsion White (4L)", category: "Paints", costPrice: 780, currentStock: 18, minThreshold: 8, maxThreshold: 30, targetStock: 20, supplierId: "sup_3" },
+        { id: "p_5", name: "Heavy Brass Door Lock", category: "Hardware", costPrice: 340, currentStock: 24, minThreshold: 10, maxThreshold: 40, targetStock: 25, supplierId: "sup_3" },
+        { id: "p_6", name: "Decorative Ceiling Rose Plate", category: "Electrical", costPrice: 45, currentStock: 135, minThreshold: 15, maxThreshold: 60, targetStock: 40, supplierId: "sup_1" },
+        { id: "p_7", name: "2-Inch PVC Elbow Joint", category: "Plumbing", costPrice: 28, currentStock: 220, minThreshold: 30, maxThreshold: 100, targetStock: 60, supplierId: "sup_2" },
+        { id: "p_8", name: "Wall Putty Bag (20kg)", category: "Paints", costPrice: 490, currentStock: 0, minThreshold: 10, maxThreshold: 45, targetStock: 25, supplierId: "sup_3", missingNote: "Sold last bag this morning" }
+      ];
+
+      const sampleMovements = [];
+      const dailyRates = { p_1: 4, p_2: 3, p_3: 2, p_4: 1, p_5: 1, p_6: 0.2, p_7: 0.5, p_8: 2 };
+      for (let d = 7; d >= 1; d--) {
+        const dateStr = new Date(Date.now() - d * 86400000).toISOString();
+        Object.entries(dailyRates).forEach(([pid, rate]) => {
+          const qty = rate >= 1 ? Math.max(1, Math.round(rate + (Math.random() - 0.4))) : (d % 4 === 0 ? 1 : 0);
+          if (qty > 0) {
+            sampleMovements.push({
+              id: `seed_${pid}_${d}`,
+              productId: pid,
+              type: "OUT",
+              quantity: qty,
+              source: "SEED_HISTORY",
+              timestamp: dateStr
+            });
+          }
+        });
+      }
+
+      if (useFirestore) {
+        const batch = writeBatch(db);
+        sampleSuppliers.forEach(s => batch.set(doc(db, "suppliers", s.id), s));
+        sampleProducts.forEach(p => batch.set(doc(db, "products", p.id), p));
+        sampleMovements.forEach(m => batch.set(doc(db, "movements", m.id), m));
+        await batch.commit();
+      } else {
+        suppliers = sampleSuppliers;
+        products = sampleProducts;
+        movements = sampleMovements;
+        saveToLocalStorage();
+        recalculateAllMetrics();
+        renderDashboard();
+      }
+    };
+
+    window.openConfigModal = () => document.getElementById("configModal").classList.remove("hidden");
+    window.closeModal = (id) => document.getElementById(id).classList.add("hidden");
+
+    window.saveConfigs = function() {
+      const geminiKey = document.getElementById("geminiKeyInput").value.trim();
+      const fbRaw = document.getElementById("firebaseConfigInput").value.trim();
+      if (geminiKey) localStorage.setItem("stockpulse_gemini_key", geminiKey);
+      if (fbRaw) localStorage.setItem("stockpulse_firebase_config", fbRaw);
+      closeModal("configModal");
+      location.reload();
+    };
+
+    window.openTallyModal = function() {
+      const tbody = document.getElementById("tallyTableBody");
+      tbody.innerHTML = products.map(p => `
+        <tr>
+          <td class="py-2 px-3 font-medium">${p.name}</td>
+          <td class="py-2 px-3 text-center text-slate-500">${p.currentStock}</td>
+          <td class="py-2 px-3 text-center">
+            <input type="number" min="0" data-pid="${p.id}" data-type="OUT" placeholder="0"
+              class="tally-input w-20 text-center border border-slate-300 rounded px-2 py-1" />
+          </td>
+          <td class="py-2 px-3 text-center">
+            <input type="number" min="0" data-pid="${p.id}" data-type="IN" placeholder="0"
+              class="tally-input w-20 text-center border border-slate-300 rounded px-2 py-1" />
+          </td>
+        </tr>
+      `).join("");
+      document.getElementById("tallyModal").classList.remove("hidden");
+    };
+
+    window.submitRapidTally = async function() {
+      const inputs = document.querySelectorAll(".tally-input");
+      const batchChanges = [];
+      inputs.forEach(inp => {
+        const val = Number(inp.value);
+        if (val > 0) batchChanges.push({ productId: inp.dataset.pid, type: inp.dataset.type, quantity: val });
+      });
+      await window.recordStockBatch(batchChanges, "RAPID_TALLY");
+      closeModal("tallyModal");
+    };
+
+    function parseLooseJson(str) {
+      const match = str.match(/\{[\s\S]*\}/);
+      if (!match) throw new Error("Invalid config format");
+      return Function('"use strict";return (' + match[0] + ')')();
+    }
+
+    function fileToBase64(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(",")[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+
+    initApp();
+  </script>
+</body>
+</html>
